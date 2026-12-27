@@ -71,7 +71,7 @@ pub fn build(b: *std.Build) void {
             // definition if desireable (e.g. firmware for embedded devices).
             .target = target,
             .optimize = optimize,
-            .strip = optimize != .Debug,
+            .strip = optimize != .debug,
             .unwind_tables = .none,
             // List of modules available for import in source files part of the
             // root module.
@@ -86,7 +86,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    exe.lto = if (optimize != .Debug) .full else .none;
+    exe.lto = if (optimize != .debug) .full else .none;
 
     // This declares intent for the executable to be installed into the
     // install prefix when running `zig build` (i.e. when executing the default
@@ -131,8 +131,24 @@ pub fn build(b: *std.Build) void {
 
     // This allows the user to pass arguments to the application in the build
     // command itself, like this: `zig build run -- arg1 arg2 etc`
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
+    run_cmd.addPassthruArgs();
+
+    const test_step = b.step("test", "Run unit tests");
+    const test_files = [_][]const u8{
+        "src/tokenizer.zig",
+        "src/instruction.zig",
+        "src/parser.zig",
+    };
+    for (test_files) |test_file| {
+        const unit_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(test_file),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        const run_unit_tests = b.addRunArtifact(unit_tests);
+        test_step.dependOn(&run_unit_tests.step);
     }
 
     // WebAssembly build target
@@ -161,7 +177,7 @@ pub fn build(b: *std.Build) void {
     });
     wasm_step.dependOn(&wasm_install.step);
 
-    if (b.findProgram(&.{"wasm-opt"}, &.{}) catch null) |wasm_opt_path| {
+    if (b.findProgram(.{ .names = &.{"wasm-opt"} })) |wasm_opt_path| {
         const out_path = "web/public/mipster.wasm";
         const optimize_cmd = b.addSystemCommand(&.{wasm_opt_path});
         optimize_cmd.addArgs(&.{
