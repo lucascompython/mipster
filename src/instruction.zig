@@ -1,10 +1,12 @@
 const std = @import("std");
 const parseReg = @import("cpu.zig").parseReg;
-const Cpu = @import("cpu.zig");
+const Token = @import("tokenizer.zig").Token;
+const TokenType = @import("tokenizer.zig").TokenType;
 
-fn parseFReg(noalias name: []const u8) u8 {
-    if (name.len < 2 or name[0] != '$' or name[1] != 'f') return 0;
-    return std.fmt.parseInt(u8, name[2..], 10) catch 0;
+fn parseFReg(noalias name: []const u8) ?u8 {
+    if (name.len < 3 or name[0] != '$' or name[1] != 'f') return null;
+    const reg = std.fmt.parseInt(u8, name[2..], 10) catch return null;
+    return if (reg < 32) reg else null;
 }
 
 pub const Instruction = union(enum) {
@@ -37,7 +39,7 @@ pub const Instruction = union(enum) {
     Nor: struct { rd: u8, rs: u8, rt: u8 },
     Xor: struct { rd: u8, rs: u8, rt: u8 },
     Mtc1: struct { rt: u8, fs: u8 },
-    @"cvt.s.w": struct { fd: u8, fs: u8 }, // cvt.s.w
+    @"cvt.s.w": struct { fd: u8, fs: u8 },
     @"mov.s": struct { fd: u8, fs: u8 },
     @"mul.s": struct { fd: u8, fs: u8, ft: u8 },
     @"div.s": struct { fd: u8, fs: u8, ft: u8 },
@@ -50,247 +52,373 @@ pub const Instruction = union(enum) {
 pub const OpCode = std.meta.Tag(Instruction);
 
 fn toLowerComptime(comptime input: []const u8) []const u8 {
-    const result = blk: {
+    comptime {
         var buf: [input.len]u8 = undefined;
         for (input, 0..) |c, i| {
             buf[i] = std.ascii.toLower(c);
         }
         const final = buf;
-        break :blk final;
-    };
-    return &result;
+        return &final;
+    }
 }
 
 pub const OPCODE_MAP = blk: {
-    const fields = @typeInfo(Instruction).@"union".fields;
-    var kvs: [fields.len]struct { []const u8, OpCode } = undefined;
+    const field_names = @typeInfo(Instruction).@"union".field_names;
+    var kvs: [field_names.len]struct { []const u8, OpCode } = undefined;
 
-    for (fields, 0..) |field, i| {
-        kvs[i] = .{ toLowerComptime(field.name), @field(OpCode, field.name) };
+    for (field_names, 0..) |name, i| {
+        kvs[i] = .{ toLowerComptime(name), @field(OpCode, name) };
     }
 
     break :blk std.StaticStringMap(OpCode).initComptime(kvs);
 };
 
-pub inline fn decode(noalias line: []const u8) ?Instruction {
-    var parts = std.mem.tokenizeAny(u8, line, " ,\t");
-    const op = parts.next() orelse return null;
+pub fn decodeEscape(c: u8) ?u8 {
+    return switch (c) {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '0' => 0,
+        '\\' => '\\',
+        '"' => '"',
+        '\'' => '\'',
+        else => null,
+    };
+}
 
-    const opcode = OPCODE_MAP.get(op) orelse return null;
+fn decodeCharLiteral(lexeme: []const u8) ?u8 {
+    if (lexeme.len < 3 or lexeme[0] != '\'' or lexeme[lexeme.len - 1] != '\'') return null;
+    if (lexeme.len == 3 and lexeme[1] != '\\') return lexeme[1];
+    if (lexeme.len == 4 and lexeme[1] == '\\') return decodeEscape(lexeme[2]);
+    return null;
+}
 
-    // TODO: handler error cases for missing/invalid operands
-    // TODO: This could be made more efficient, maybe make a macro to generate this?
-    switch (opcode) {
-        .Add => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            return Instruction{ .Add = .{ .rd = rd, .rs = rs, .rt = rt } };
-        },
-        .Addi => {
-            const rt = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            const imm = std.fmt.parseInt(i16, imm_str, 0) catch return null;
-            return Instruction{ .Addi = .{ .rt = rt, .rs = rs, .imm = imm } };
-        },
-        .Subi => {
-            const rt = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            const imm = std.fmt.parseInt(i16, imm_str, 0) catch return null;
-            return Instruction{ .Subi = .{ .rt = rt, .rs = rs, .imm = imm } };
-        },
-        .Andi => {
-            const rt = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            const imm = std.fmt.parseInt(u32, imm_str, 0) catch return null;
-            return Instruction{ .Andi = .{ .rt = rt, .rs = rs, .imm = imm } };
-        },
-        .Lui => {
-            const rt = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            const imm = std.fmt.parseInt(u16, imm_str, 0) catch return null;
-            return Instruction{ .Lui = .{ .rt = rt, .imm = imm } };
-        },
-        .Ori => {
-            const rt = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            const imm = std.fmt.parseInt(u16, imm_str, 0) catch return null;
-            return Instruction{ .Ori = .{ .rt = rt, .rs = rs, .imm = imm } };
-        },
-        .J => {
-            const label = parts.next() orelse return null;
-            return Instruction{ .J = .{ .label = label } };
-        },
-        .Jr => {
-            const rs = parseReg(parts.next() orelse return null);
-            return Instruction{ .Jr = .{ .rs = rs } };
-        },
-        .Jal => {
-            const label = parts.next() orelse return null;
-            return Instruction{ .Jal = .{ .label = label } };
-        },
-        .Beq => {
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            const label = parts.next() orelse return null;
-            return Instruction{ .Beq = .{ .rs = rs, .rt = rt, .label = label } };
-        },
-        .Bne => {
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            const label = parts.next() orelse return null;
-            return Instruction{ .Bne = .{ .rs = rs, .rt = rt, .label = label } };
-        },
-        .Bgez => {
-            const rs = parseReg(parts.next() orelse return null);
-            const label = parts.next() orelse return null;
-            return Instruction{ .Bgez = .{ .rs = rs, .label = label } };
-        },
-        .Beqz => {
-            const rs = parseReg(parts.next() orelse return null);
-            const label = parts.next() orelse return null;
-            return Instruction{ .Beqz = .{ .rs = rs, .label = label } };
-        },
-        .Lw => {
-            const rt = parseReg(parts.next() orelse return null);
-            const offset_base = parts.next() orelse return null;
-            var offset: i16 = 0;
-            var base: u8 = 0;
-            if (std.mem.indexOfScalar(u8, offset_base, '(')) |lparen| {
-                if (std.mem.indexOfScalar(u8, offset_base, ')')) |rparen| {
-                    const offset_str = offset_base[0..lparen];
-                    const base_str = offset_base[lparen + 1 .. rparen];
-                    offset = std.fmt.parseInt(i16, offset_str, 10) catch 0;
-                    base = parseReg(base_str); // Needs parsing $sp etc.
-                }
-            }
-            return Instruction{ .Lw = .{ .rt = rt, .base = base, .offset = offset } };
-        },
-        .Sw => {
-            const rt = parseReg(parts.next() orelse return null);
-            const offset_base = parts.next() orelse return null;
-            var offset: i16 = 0;
-            var base: u8 = 0;
-            if (std.mem.indexOfScalar(u8, offset_base, '(')) |lparen| {
-                if (std.mem.indexOfScalar(u8, offset_base, ')')) |rparen| {
-                    const offset_str = offset_base[0..lparen];
-                    const base_str = offset_base[lparen + 1 .. rparen];
-                    offset = std.fmt.parseInt(i16, offset_str, 10) catch 0;
-                    base = parseReg(base_str);
-                }
-            }
-            return Instruction{ .Sw = .{ .rt = rt, .base = base, .offset = offset } };
-        },
-        .Li => {
-            const rt = parseReg(parts.next() orelse return null);
-            const imm_str = parts.next() orelse return null;
-            var imm: i32 = 0;
-            if (imm_str.len >= 3 and imm_str[0] == '\'') {
-                imm = imm_str[1];
-            } else {
-                imm = std.fmt.parseInt(i32, imm_str, 0) catch return null;
-            }
-            return Instruction{ .Li = .{ .rt = rt, .imm = imm } };
-        },
-        .La => {
-            const rt = parseReg(parts.next() orelse return null);
-            const label = parts.next() orelse return null;
-            return Instruction{ .La = .{ .rt = rt, .label = label } };
-        },
-        .Lbu => {
-            const rt = parseReg(parts.next() orelse return null);
+inline fn matchToken(tokens: []const Token, idx: *usize, expected: TokenType) ?Token {
+    if (idx.* >= tokens.len) return null;
+    const t = tokens[idx.*];
+    if (t.type == expected) {
+        idx.* += 1;
+        return t;
+    }
+    return null;
+}
 
-            const rs = parts.next() orelse return null;
-            const index_open_paren = std.mem.findScalar(u8, rs, '(') orelse return null;
-            const index_close_paren = std.mem.findScalar(u8, rs, ')') orelse return null;
-            const offset_str = rs[0..index_open_paren];
-            const offset = std.fmt.parseInt(i16, offset_str, 0) catch return null;
+inline fn matchReg(tokens: []const Token, idx: *usize) ?u8 {
+    const t = matchToken(tokens, idx, .Register) orelse return null;
+    return parseReg(t.lexeme);
+}
 
-            const base_str = rs[index_open_paren + 1 .. index_close_paren];
+inline fn matchFReg(tokens: []const Token, idx: *usize) ?u8 {
+    const t = matchToken(tokens, idx, .Register) orelse return null;
+    return parseFReg(t.lexeme);
+}
 
-            const base = parseReg(base_str);
+fn matchImm(tokens: []const Token, idx: *usize, comptime T: type) ?T {
+    if (idx.* >= tokens.len) return null;
+    const t = tokens[idx.*];
 
-            return Instruction{ .Lbu = .{ .rt = rt, .offset = offset, .base = base } };
+    if (t.type == .Integer) {
+        idx.* += 1;
+        if (t.lexeme.len >= 3 and t.lexeme[0] == '\'') {
+            const ch = decodeCharLiteral(t.lexeme) orelse return null;
+            return @intCast(ch);
+        }
+        return std.fmt.parseInt(T, t.lexeme, 0) catch null;
+    }
+    if (t.type == .Minus) {
+        if (@typeInfo(T).int.signedness == .unsigned) return null;
+        idx.* += 1;
+        if (idx.* >= tokens.len or tokens[idx.*].type != .Integer) return null;
+        const next = tokens[idx.*];
+        if (next.lexeme.len >= 1 and next.lexeme[0] == '\'') return null;
+        idx.* += 1;
+        const val = std.fmt.parseInt(T, next.lexeme, 0) catch return null;
+        return std.math.negate(val) catch null;
+    }
+    if (t.type == .Plus) {
+        idx.* += 1;
+        if (idx.* >= tokens.len or tokens[idx.*].type != .Integer) return null;
+        const next = tokens[idx.*];
+        if (next.lexeme.len >= 1 and next.lexeme[0] == '\'') return null;
+        idx.* += 1;
+        return std.fmt.parseInt(T, next.lexeme, 0) catch null;
+    }
+    return null;
+}
+
+inline fn matchLabel(tokens: []const Token, idx: *usize) ?[]const u8 {
+    const t = matchToken(tokens, idx, .Identifier) orelse return null;
+    return t.lexeme;
+}
+
+inline fn skipComma(tokens: []const Token, idx: *usize) void {
+    if (idx.* < tokens.len and tokens[idx.*].type == .Comma) {
+        idx.* += 1;
+    }
+}
+
+const MemOperand = struct {
+    rt: u8,
+    offset: i16,
+    base: u8,
+};
+
+fn matchMemOperand(tokens: []const Token, idx: *usize) ?MemOperand {
+    const rt = matchReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const offset = matchImm(tokens, idx, i16) orelse return null;
+    _ = matchToken(tokens, idx, .LParen) orelse return null;
+    const base = matchReg(tokens, idx) orelse return null;
+    _ = matchToken(tokens, idx, .RParen) orelse return null;
+    return .{ .rt = rt, .offset = offset, .base = base };
+}
+
+const RType = struct { rd: u8, rs: u8, rt: u8 };
+
+fn matchRType(tokens: []const Token, idx: *usize) ?RType {
+    const rd = matchReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const rs = matchReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const rt = matchReg(tokens, idx) orelse return null;
+    return .{ .rd = rd, .rs = rs, .rt = rt };
+}
+
+const FType3 = struct { fd: u8, fs: u8, ft: u8 };
+
+fn matchFType3(tokens: []const Token, idx: *usize) ?FType3 {
+    const fd = matchFReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const fs = matchFReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const ft = matchFReg(tokens, idx) orelse return null;
+    return .{ .fd = fd, .fs = fs, .ft = ft };
+}
+
+const FType2 = struct { fd: u8, fs: u8 };
+
+fn matchFType2(tokens: []const Token, idx: *usize) ?FType2 {
+    const fd = matchFReg(tokens, idx) orelse return null;
+    skipComma(tokens, idx);
+    const fs = matchFReg(tokens, idx) orelse return null;
+    return .{ .fd = fd, .fs = fs };
+}
+
+pub fn decode(tokens: []const Token) ?Instruction {
+    if (tokens.len == 0) return null;
+    var i: usize = 0;
+
+    const op_token = matchToken(tokens, &i, .Identifier) orelse return null;
+    const opcode = OPCODE_MAP.get(op_token.lexeme) orelse return null;
+
+    const instr: Instruction = switch (opcode) {
+        .Add => blk: {
+            const ops = matchRType(tokens, &i) orelse return null;
+            break :blk .{ .Add = .{ .rd = ops.rd, .rs = ops.rs, .rt = ops.rt } };
         },
-        .Move => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            return Instruction{ .Move = .{ .rd = rd, .rs = rs } };
+        .And => blk: {
+            const ops = matchRType(tokens, &i) orelse return null;
+            break :blk .{ .And = .{ .rd = ops.rd, .rs = ops.rs, .rt = ops.rt } };
         },
-        .And => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            return Instruction{ .And = .{ .rd = rd, .rs = rs, .rt = rt } };
+        .Or => blk: {
+            const ops = matchRType(tokens, &i) orelse return null;
+            break :blk .{ .Or = .{ .rd = ops.rd, .rs = ops.rs, .rt = ops.rt } };
         },
-        .Or => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            return Instruction{ .Or = .{ .rd = rd, .rs = rs, .rt = rt } };
+        .Nor => blk: {
+            const ops = matchRType(tokens, &i) orelse return null;
+            break :blk .{ .Nor = .{ .rd = ops.rd, .rs = ops.rs, .rt = ops.rt } };
         },
-        .Nor => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            return Instruction{ .Nor = .{ .rd = rd, .rs = rs, .rt = rt } };
+        .Xor => blk: {
+            const ops = matchRType(tokens, &i) orelse return null;
+            break :blk .{ .Xor = .{ .rd = ops.rd, .rs = ops.rs, .rt = ops.rt } };
         },
-        .Xor => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rs = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            return Instruction{ .Xor = .{ .rd = rd, .rs = rs, .rt = rt } };
+        .Addi => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, i16) orelse return null;
+            break :blk .{ .Addi = .{ .rt = rt, .rs = rs, .imm = imm } };
         },
-        .Sll => {
-            const rd = parseReg(parts.next() orelse return null);
-            const rt = parseReg(parts.next() orelse return null);
-            const shamt_str = parts.next() orelse return null;
-            const shamt = std.fmt.parseInt(u5, shamt_str, 0) catch return null;
-            return Instruction{ .Sll = .{ .rd = rd, .rt = rt, .shamt = shamt } };
+        .Subi => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, i16) orelse return null;
+            break :blk .{ .Subi = .{ .rt = rt, .rs = rs, .imm = imm } };
         },
-        .Syscall => return Instruction{ .Syscall = {} },
-        .Mtc1 => {
-            const rt = parseReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            return Instruction{ .Mtc1 = .{ .rt = rt, .fs = fs } };
+        .Andi => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, u32) orelse return null;
+            break :blk .{ .Andi = .{ .rt = rt, .rs = rs, .imm = imm } };
         },
-        .@"cvt.s.w" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"cvt.s.w" = .{ .fd = fd, .fs = fs } };
+        .Lui => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, u16) orelse return null;
+            break :blk .{ .Lui = .{ .rt = rt, .imm = imm } };
         },
-        .@"mov.s" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"mov.s" = .{ .fd = fd, .fs = fs } };
+        .Ori => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, u16) orelse return null;
+            break :blk .{ .Ori = .{ .rt = rt, .rs = rs, .imm = imm } };
         },
-        .@"mul.s" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            const ft = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"mul.s" = .{ .fd = fd, .fs = fs, .ft = ft } };
+        .J => blk: {
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .J = .{ .label = label } };
         },
-        .@"div.s" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            const ft = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"div.s" = .{ .fd = fd, .fs = fs, .ft = ft } };
+        .Jr => blk: {
+            const rs = matchReg(tokens, &i) orelse return null;
+            break :blk .{ .Jr = .{ .rs = rs } };
         },
-        .@"add.s" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            const ft = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"add.s" = .{ .fd = fd, .fs = fs, .ft = ft } };
+        .Jal => blk: {
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .Jal = .{ .label = label } };
         },
-        .@"sub.s" => {
-            const fd = parseFReg(parts.next() orelse return null);
-            const fs = parseFReg(parts.next() orelse return null);
-            const ft = parseFReg(parts.next() orelse return null);
-            return Instruction{ .@"sub.s" = .{ .fd = fd, .fs = fs, .ft = ft } };
+        .Beq => blk: {
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .Beq = .{ .rs = rs, .rt = rt, .label = label } };
         },
+        .Bne => blk: {
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .Bne = .{ .rs = rs, .rt = rt, .label = label } };
+        },
+        .Bgez => blk: {
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .Bgez = .{ .rs = rs, .label = label } };
+        },
+        .Beqz => blk: {
+            const rs = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .Beqz = .{ .rs = rs, .label = label } };
+        },
+        .Lw => blk: {
+            const ops = matchMemOperand(tokens, &i) orelse return null;
+            break :blk .{ .Lw = .{ .rt = ops.rt, .base = ops.base, .offset = ops.offset } };
+        },
+        .Sw => blk: {
+            const ops = matchMemOperand(tokens, &i) orelse return null;
+            break :blk .{ .Sw = .{ .rt = ops.rt, .base = ops.base, .offset = ops.offset } };
+        },
+        .Lbu => blk: {
+            const ops = matchMemOperand(tokens, &i) orelse return null;
+            break :blk .{ .Lbu = .{ .rt = ops.rt, .offset = ops.offset, .base = ops.base } };
+        },
+        .Li => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const imm = matchImm(tokens, &i, i32) orelse return null;
+            break :blk .{ .Li = .{ .rt = rt, .imm = imm } };
+        },
+        .La => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const label = matchLabel(tokens, &i) orelse return null;
+            break :blk .{ .La = .{ .rt = rt, .label = label } };
+        },
+        .Move => blk: {
+            const rd = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rs = matchReg(tokens, &i) orelse return null;
+            break :blk .{ .Move = .{ .rd = rd, .rs = rs } };
+        },
+        .Sll => blk: {
+            const rd = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const shamt = matchImm(tokens, &i, u5) orelse return null;
+            break :blk .{ .Sll = .{ .rd = rd, .rt = rt, .shamt = shamt } };
+        },
+        .Syscall => .{ .Syscall = {} },
+        .Mtc1 => blk: {
+            const rt = matchReg(tokens, &i) orelse return null;
+            skipComma(tokens, &i);
+            const fs = matchFReg(tokens, &i) orelse return null;
+            break :blk .{ .Mtc1 = .{ .rt = rt, .fs = fs } };
+        },
+        .@"cvt.s.w" => blk: {
+            const ops = matchFType2(tokens, &i) orelse return null;
+            break :blk .{ .@"cvt.s.w" = .{ .fd = ops.fd, .fs = ops.fs } };
+        },
+        .@"mov.s" => blk: {
+            const ops = matchFType2(tokens, &i) orelse return null;
+            break :blk .{ .@"mov.s" = .{ .fd = ops.fd, .fs = ops.fs } };
+        },
+        .@"mul.s" => blk: {
+            const ops = matchFType3(tokens, &i) orelse return null;
+            break :blk .{ .@"mul.s" = .{ .fd = ops.fd, .fs = ops.fs, .ft = ops.ft } };
+        },
+        .@"div.s" => blk: {
+            const ops = matchFType3(tokens, &i) orelse return null;
+            break :blk .{ .@"div.s" = .{ .fd = ops.fd, .fs = ops.fs, .ft = ops.ft } };
+        },
+        .@"add.s" => blk: {
+            const ops = matchFType3(tokens, &i) orelse return null;
+            break :blk .{ .@"add.s" = .{ .fd = ops.fd, .fs = ops.fs, .ft = ops.ft } };
+        },
+        .@"sub.s" => blk: {
+            const ops = matchFType3(tokens, &i) orelse return null;
+            break :blk .{ .@"sub.s" = .{ .fd = ops.fd, .fs = ops.fs, .ft = ops.ft } };
+        },
+    };
+
+    if (i != tokens.len and tokens[i].type != .EOF) return null;
+    return instr;
+}
+
+test "decode handles truncated, escaped char, trailing tokens, and negative hex" {
+    const Tokenizer = @import("tokenizer.zig").Tokenizer;
+
+    // Truncated immediate should return null, not panic.
+    {
+        var tok = Tokenizer.init("addi $t0, $t1");
+        const tokens = try tok.tokenize(std.testing.allocator);
+        defer std.testing.allocator.free(tokens);
+        try std.testing.expectEqual(@as(?Instruction, null), decode(tokens));
+    }
+
+    // Escaped char literal should decode properly.
+    {
+        var tok = Tokenizer.init("li $t0, '\\n'");
+        const tokens = try tok.tokenize(std.testing.allocator);
+        defer std.testing.allocator.free(tokens);
+        const instr = decode(tokens) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(i32, '\n'), instr.Li.imm);
+    }
+
+    // Negative hex immediate should decode properly.
+    {
+        var tok = Tokenizer.init("addi $t0, $t1, -0x10");
+        const tokens = try tok.tokenize(std.testing.allocator);
+        defer std.testing.allocator.free(tokens);
+        const instr = decode(tokens) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(i16, -16), instr.Addi.imm);
+    }
+
+    // Extra trailing token should fail decode.
+    {
+        var tok = Tokenizer.init("syscall extra");
+        const tokens = try tok.tokenize(std.testing.allocator);
+        defer std.testing.allocator.free(tokens);
+        try std.testing.expectEqual(@as(?Instruction, null), decode(tokens));
     }
 }

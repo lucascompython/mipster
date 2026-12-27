@@ -7,7 +7,7 @@ pub const Memory = struct {
     data: [MEM_SIZE]u8,
 
     pub fn init() Memory {
-        return Memory{ .data = [_]u8{0} ** MEM_SIZE };
+        return Memory{ .data = @splat(0) };
     }
 
     /// reads a 32-bit word from memory at the specified address, bit by bit, big-endian

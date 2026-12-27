@@ -3,7 +3,6 @@ const Cpu = @import("cpu.zig").Cpu;
 const Memory = @import("memory.zig").Memory;
 const parser = @import("parser.zig");
 const exec = @import("exec.zig");
-const Instruction = @import("instruction.zig");
 
 pub fn main(init: std.process.Init.Minimal) !void {
     // TODO: checkout smp_allocator or maybe even FixedBufferAllocator
@@ -32,17 +31,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     mem.* = Memory.init();
     const parsed = try parser.parseProgram(allocator, asm_source, mem);
 
-    var instructions: std.ArrayList(Instruction.Instruction) = .empty;
-    defer instructions.deinit(allocator);
+    const res = exec.runLoop(&cpu, mem, parsed.instructions, &parsed.labels, null);
 
-    for (parsed.text) |line| {
-        const instr = Instruction.decode(line) orelse {
-            std.debug.print("Warning: could not decode instruction: {s}\n", .{line});
-            continue;
-        };
-        try instructions.append(allocator, instr);
-    }
-
-    const res = exec.runLoop(&cpu, mem, instructions.items, &parsed.labels, null);
     _ = res; // no blocking in main
 }

@@ -37,21 +37,23 @@ pub const Register = enum(u8) {
 };
 
 pub const REGISTER_MAP = blk: {
-    const fields = @typeInfo(Register).@"enum".fields;
-    var kvs: [fields.len]struct { []const u8, u8 } = undefined;
+    const field_names = @typeInfo(Register).@"enum".field_names;
+    var kvs: [field_names.len]struct { []const u8, u8 } = undefined;
 
-    for (fields, 0..) |field, i| {
-        kvs[i] = .{ field.name, i };
+    for (field_names, 0..) |name, i| {
+        kvs[i] = .{ name, i };
     }
 
     break :blk std.StaticStringMap(u8).initComptime(kvs);
 };
 
-pub fn parseReg(noalias name: []const u8) u8 {
-    if (name.len < 2 or name[0] != '$') return 0;
+pub fn parseReg(noalias name: []const u8) ?u8 {
+    if (name.len < 2 or name[0] != '$') return null;
 
-    const r = name[1..]; // remove '$'
-    return REGISTER_MAP.get(r) orelse 0;
+    const r = name[1..];
+    if (REGISTER_MAP.get(r)) |reg| return reg;
+    const num = std.fmt.parseInt(u8, r, 10) catch return null;
+    return if (num < 32) num else null;
 }
 
 pub const Cpu = struct {
@@ -61,8 +63,8 @@ pub const Cpu = struct {
 
     pub fn init() Cpu {
         var cpu = Cpu{
-            .regs = [_]u32{0} ** 32,
-            .fregs = [_]f32{0} ** 32,
+            .regs = @splat(0),
+            .fregs = @splat(0),
             .pc = TEXT_START,
         };
         cpu.regs[@intFromEnum(Register.sp)] = @import("memory.zig").STACK_START; // stack pointer

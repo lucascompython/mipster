@@ -1,14 +1,11 @@
 const std = @import("std");
 const Cpu = @import("cpu.zig").Cpu;
 const Memory = @import("memory.zig").Memory;
-const TEXT_START = @import("memory.zig").TEXT_START;
 const parser = @import("parser.zig");
 const Instruction = @import("instruction.zig").Instruction;
-const decode = @import("instruction.zig").decode;
 const Register = @import("cpu.zig").Register;
 const LabelTable = @import("labels.zig").LabelTable;
 const exec = @import("exec.zig");
-const executeInstruction = exec.execute;
 
 const allocator = std.heap.wasm_allocator;
 var cpu: Cpu = undefined;
@@ -132,26 +129,22 @@ export fn run(noalias code_ptr: [*]const u8, code_len: usize) i32 {
         appendOutput(err_msg);
         return -1;
     };
+    defer allocator.free(parsed.instructions);
 
     parsed_labels = parsed.labels;
 
-    instructions_list = std.ArrayList(Instruction).empty;
-
-    for (parsed.text) |line| {
-        const instr = decode(line) orelse continue;
-        instructions_list.append(allocator, instr) catch {
-            const err_msg = "Memory error\n";
-            appendOutput(err_msg);
-            return -1;
-        };
-    }
+    instructions_list.deinit(allocator);
+    instructions_list = .empty;
+    instructions_list.appendSlice(allocator, parsed.instructions) catch {
+        const err_msg = "Memory error\n";
+        appendOutput(err_msg);
+        return -1;
+    };
 
     const result = runUntilBlockOrExit();
     if (result) |r| {
         return r;
     }
-
-    allocator.free(parsed.text);
 
     return 0;
 }
