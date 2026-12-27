@@ -3,85 +3,97 @@ import Layout from "../layouts/Layout.astro";
 import { readFileSync } from "fs";
 import { join } from "path";
 
-// Read the default assembly file at build time
-const defaultCode = readFileSync(
-    join(process.cwd(), "../tests/calc.s"),
-    "utf-8",
-);
+const testsDir = join(process.cwd(), "../tests");
+const examples = [
+    { id: "calc", label: "calc.s", code: readFileSync(join(testsDir, "calc.s"), "utf-8") },
+    { id: "add", label: "add.s", code: readFileSync(join(testsDir, "add.s"), "utf-8") },
+    { id: "arithmetic", label: "arithmetic.s", code: readFileSync(join(testsDir, "arithmetic.s"), "utf-8") },
+    { id: "move_and_shift", label: "move_and_shift.s", code: readFileSync(join(testsDir, "move_and_shift.s"), "utf-8") },
+    { id: "jumps_and_branches", label: "jumps_and_branches.s", code: readFileSync(join(testsDir, "jumps_and_branches.s"), "utf-8") },
+    { id: "stack", label: "stack.s", code: readFileSync(join(testsDir, "stack.s"), "utf-8") },
+];
 ---
 
-<Layout title="Mipster, MIPS Simulator">
-    <div class="container">
-        <header>
-            <h1>Mipster, a Small MIPS Simulator</h1>
-            <p>Write MIPS assembly code and run it in your browser</p>
-        </header>
-
-        <div class="main-content">
-            <div class="editor-section">
-                <div class="section-header">
-                    <h2>Assembly Code</h2>
-                    <button id="runBtn" class="btn btn-primary"> ▶ Run </button>
-                </div>
-
-                <div
-                    id="codemirror-editor"
-                    style="flex: 1; overflow: hidden; height: 100%;"
-                >
-                </div>
-                <div id="default-code" style="display: none;">
-                    {defaultCode}
-                </div>
+<Layout title="mipster — MIPS simulator">
+    <div class="app">
+        <header class="topbar">
+            <div class="topbar-left">
+                <a class="brand" href={import.meta.env.BASE_URL}>mipster</a>
+                <span class="divider"></span>
+                <label class="sr-only" for="exampleSelect">Example</label>
+                <select id="exampleSelect" class="select" title="Load example">
+                    {examples.map((ex) => (
+                        <option value={ex.id}>{ex.label}</option>
+                    ))}
+                </select>
+                <button id="runBtn" class="btn-run" disabled>
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                        <path d="M2.5 1.5v9l8-4.5z" />
+                    </svg>
+                    <span>Run</span>
+                    <kbd>Ctrl+Enter</kbd>
+                </button>
             </div>
 
-            <div class="output-section">
-                <div class="section-header">
-                    <h2>Output</h2>
-                    <button id="clearBtn" class="btn btn-secondary">
-                        Clear
-                    </button>
+            <div class="topbar-right">
+                <span id="status" class="status" data-state="loading">
+                    <span class="status-dot"></span>
+                    <span id="statusText">Loading wasm</span>
+                </span>
+                <a
+                    class="repo-link"
+                    href="https://github.com/lucascompython/mipster"
+                    target="_blank"
+                    rel="noreferrer"
+                >GitHub</a>
+            </div>
+        </header>
+
+        <main class="workspace">
+            <section class="pane pane-editor" aria-label="Assembly editor">
+                <div class="pane-head">
+                    <span id="fileName" class="pane-title">calc.s</span>
+                    <span class="pane-meta">MIPS</span>
                 </div>
-                <div id="output" class="output-box"></div>
-                <div
-                    id="inputPrompt"
-                    class="input-prompt"
-                    style="display: none"
-                >
-                    <!-- This placeholder should be replaced by dynamic input handling -->
+                <div id="codemirror-editor" class="editor-host"></div>
+            </section>
+
+            <section class="pane pane-console" aria-label="Output console">
+                <div class="pane-head">
+                    <span class="pane-title">Output</span>
+                    <button id="clearBtn" class="btn-ghost" type="button">Clear</button>
+                </div>
+                <pre id="output" class="console-output"></pre>
+                <form id="inputPrompt" class="console-input" hidden>
+                    <span class="prompt-glyph" aria-hidden="true">&gt;</span>
                     <input
                         type="text"
                         id="inputField"
-                        placeholder="Enter a number..."
+                        placeholder="input value, then Enter"
+                        autocomplete="off"
+                        spellcheck="false"
                     />
-                    <button id="submitInput" class="btn btn-primary">
-                        Submit
+                    <button id="submitInput" class="btn-ghost btn-submit" type="submit">Send</button>
+                </form>
+            </section>
+
+            <aside class="pane pane-regs" aria-label="Registers">
+                <div class="pane-head">
+                    <span class="pane-title">Registers</span>
+                    <button id="formatToggle" class="btn-ghost" type="button" title="Toggle hex / decimal">
+                        hex
                     </button>
                 </div>
-            </div>
-        </div>
-
-        <div class="registers-section">
-            <h2>Registers</h2>
-            <div id="registers" class="registers-grid">
-                <!-- registers will be populated by js -->
-            </div>
-        </div>
-
-        <footer>
-            <p>
-                Built with Zig and WebAssembly |
-                <a
-                    href="https://github.com/lucascompython/mipster"
-                    target="_blank">View on GitHub</a
-                >
-            </p>
-        </footer>
+                <div class="pc-row">
+                    <span class="reg-name">pc</span>
+                    <span id="pcValue" class="reg-val">0x00400000</span>
+                </div>
+                <div id="registers" class="regs-list"></div>
+            </aside>
+        </main>
     </div>
 
-    <div id="loadingOverlay" class="loading-overlay">
-        <div class="loader"></div>
-        <p>Loading WASM module...</p>
-    </div>
+    <script id="examples-data" type="application/json" set:html={JSON.stringify(examples)} />
 </Layout>
 
 <script>
@@ -91,168 +103,244 @@ const defaultCode = readFileSync(
     import { gas } from "@codemirror/legacy-modes/mode/gas";
     import { oneDark } from "@codemirror/theme-one-dark";
 
-    const simulator = new MipsterSimulator();
-    const registerNames = [
-        "zero",
-        "at",
-        "v0",
-        "v1",
-        "a0",
-        "a1",
-        "a2",
-        "a3",
-        "t0",
-        "t1",
-        "t2",
-        "t3",
-        "t4",
-        "t5",
-        "t6",
-        "t7",
-        "s0",
-        "s1",
-        "s2",
-        "s3",
-        "s4",
-        "s5",
-        "s6",
-        "s7",
-        "t8",
-        "t9",
-        "k0",
-        "k1",
-        "gp",
-        "sp",
-        "fp",
-        "ra",
+    type Example = { id: string; label: string; code: string };
+
+    const REGISTER_NAMES = [
+        "zero", "at", "v0", "v1",
+        "a0", "a1", "a2", "a3",
+        "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+        "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
+        "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra",
     ];
 
-    const outputEl = document.getElementById("output")!;
-    const registersDiv = document.getElementById("registers")!;
-    const inputPrompt = document.getElementById("inputPrompt")!;
-    const inputField = document.getElementById(
-        "inputField",
-    ) as HTMLInputElement;
+    const workbenchTheme = EditorView.theme(
+        {
+            "&": {
+                height: "100%",
+                backgroundColor: "#111113",
+                color: "#e4e4e7",
+                fontSize: "13px",
+            },
+            ".cm-scroller": {
+                overflow: "auto",
+                fontFamily: "var(--mono)",
+                lineHeight: "1.55",
+            },
+            ".cm-content": {
+                padding: "10px 0",
+                caretColor: "#f59e0b",
+            },
+            ".cm-gutters": {
+                backgroundColor: "#141417",
+                color: "#52525b",
+                borderRight: "1px solid #232328",
+                minWidth: "42px",
+            },
+            ".cm-activeLine": {
+                backgroundColor: "rgba(255, 255, 255, 0.03)",
+            },
+            ".cm-activeLineGutter": {
+                backgroundColor: "rgba(255, 255, 255, 0.04)",
+                color: "#a1a1aa",
+            },
+            ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+                backgroundColor: "rgba(245, 158, 11, 0.22)",
+            },
+            ".cm-cursor": {
+                borderLeftColor: "#f59e0b",
+            },
+        },
+        { dark: true },
+    );
 
+    const simulator = new MipsterSimulator();
     let editorView: EditorView;
+    let wasmReady = false;
+    let displayHex = true;
+    let lastRegs: number[] = new Array(32).fill(0);
+    let currentRegs: number[] = new Array(32).fill(0);
 
-    function updateRegisters() {
-        const values = simulator.getRegisters();
-        registersDiv.innerHTML = "";
-        let len;
+    const outputEl = document.getElementById("output")!;
+    const registersEl = document.getElementById("registers")!;
+    const pcValueEl = document.getElementById("pcValue")!;
+    const inputPrompt = document.getElementById("inputPrompt") as HTMLFormElement;
+    const inputField = document.getElementById("inputField") as HTMLInputElement;
+    const runBtn = document.getElementById("runBtn") as HTMLButtonElement;
+    const clearBtn = document.getElementById("clearBtn") as HTMLButtonElement;
+    const formatToggle = document.getElementById("formatToggle") as HTMLButtonElement;
+    const exampleSelect = document.getElementById("exampleSelect") as HTMLSelectElement;
+    const fileNameEl = document.getElementById("fileName")!;
+    const statusEl = document.getElementById("status")!;
+    const statusTextEl = document.getElementById("statusText")!;
 
-        for (let i = 0, len = values.length; i < len; ++i) {
-            const value = values[i];
+    function setStatus(state: "loading" | "ready" | "waiting" | "error", text: string) {
+        statusEl.dataset.state = state;
+        statusTextEl.textContent = text;
+    }
 
-            const registerDiv = document.createElement("div");
-            registerDiv.className = "register";
-            registerDiv.innerHTML = `
-                <div class="name">$${registerNames[i]} (${i})</div>
-                <div class="value">0x${value.toString(16).padStart(8, "0")}</div>
-            `;
-            registersDiv.appendChild(registerDiv);
+    function formatValue(val: number): string {
+        if (displayHex) {
+            return "0x" + (val >>> 0).toString(16).padStart(8, "0");
         }
+        return String(val | 0);
+    }
+
+    function renderRegisters(highlightChanges: boolean) {
+        const pc = simulator.getPC();
+        pcValueEl.textContent = formatValue(pc);
+
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < currentRegs.length; i++) {
+            const val = currentRegs[i];
+            const changed = highlightChanges && val !== lastRegs[i];
+            const row = document.createElement("div");
+            row.className = "reg-row";
+            if (changed) row.classList.add("is-changed");
+            if (val === 0) row.classList.add("is-zero");
+
+            const name = document.createElement("span");
+            name.className = "reg-name";
+            name.textContent = `$${REGISTER_NAMES[i]}`;
+            name.title = `r${i}`;
+
+            const value = document.createElement("span");
+            value.className = "reg-val";
+            value.textContent = formatValue(val);
+
+            row.append(name, value);
+            frag.appendChild(row);
+        }
+        registersEl.replaceChildren(frag);
+    }
+
+    function updateRegisters(highlightChanges = true) {
+        currentRegs = simulator.getRegisters();
+        renderRegisters(highlightChanges);
+        lastRegs = currentRegs.slice();
+    }
+
+    function appendOutput(text: string, kind: "normal" | "echo" | "err" = "normal") {
+        if (kind === "normal") {
+            outputEl.append(document.createTextNode(text));
+        } else {
+            const span = document.createElement("span");
+            span.className = kind === "echo" ? "out-echo" : "out-err";
+            span.textContent = text;
+            outputEl.append(span);
+        }
+        outputEl.scrollTop = outputEl.scrollHeight;
     }
 
     function showInputPrompt() {
-        inputPrompt.style.display = "flex";
+        inputPrompt.hidden = false;
         inputField.focus();
     }
 
     function hideInputPrompt() {
-        inputPrompt.style.display = "none";
+        inputPrompt.hidden = true;
         inputField.value = "";
     }
 
     function handleRunResult(result: number) {
+        updateRegisters(true);
         if (simulator.isWaitingForInput()) {
+            setStatus("waiting", "Waiting for input");
             showInputPrompt();
+        } else if (result < 0) {
+            setStatus("error", "Error");
+            hideInputPrompt();
         } else {
-            if (result === 0) {
-                updateRegisters();
-            }
+            setStatus("ready", "Exited");
+            hideInputPrompt();
         }
     }
 
-    async function submitInput() {
-        const input = inputField.value.trim();
-        outputEl.textContent += input + "\n";
-
-        hideInputPrompt();
-
-        try {
-            const result = simulator.provideInput(input);
-            handleRunResult(result);
-        } catch (e) {
-            outputEl.textContent += `Error: ${(e as Error).message}\n`;
-        }
-    }
-
-    async function runCode() {
+    function runCode() {
+        if (!wasmReady) return;
         const code = editorView.state.doc.toString();
         outputEl.textContent = "";
+        hideInputPrompt();
+        lastRegs = new Array(32).fill(0);
 
         try {
             const result = simulator.run(code);
             handleRunResult(result);
         } catch (e) {
-            outputEl.textContent += `Error: ${(e as Error).message}\n`;
+            appendOutput(`error: ${(e as Error).message}\n`, "err");
+            setStatus("error", "Error");
         }
     }
 
-    const loadingOverlay = document.getElementById("loadingOverlay")!;
-    const loadingText = loadingOverlay?.querySelector("p")!;
+    function submitInput(e: SubmitEvent) {
+        e.preventDefault();
+        const input = inputField.value;
+        appendOutput(`${input}\n`, "echo");
+        hideInputPrompt();
+
+        try {
+            const result = simulator.provideInput(input.trim());
+            handleRunResult(result);
+        } catch (err) {
+            appendOutput(`error: ${(err as Error).message}\n`, "err");
+            setStatus("error", "Error");
+        }
+    }
 
     document.addEventListener("DOMContentLoaded", async () => {
-        const defaultCode =
-            document.getElementById("default-code")?.textContent || "";
+        const examplesJson = document.getElementById("examples-data")?.textContent || "[]";
+        const examples: Example[] = JSON.parse(examplesJson);
+        const byId = new Map(examples.map((ex) => [ex.id, ex]));
+        const initial = examples[0];
 
         editorView = new EditorView({
-            doc: defaultCode,
+            doc: initial?.code ?? "",
             extensions: [
                 basicSetup,
                 StreamLanguage.define(gas),
                 oneDark,
-                EditorView.theme({
-                    "&": { height: "100%", fontSize: "14px" },
-                    ".cm-scroller": { overflow: "auto" },
-                }),
+                workbenchTheme,
             ],
             parent: document.getElementById("codemirror-editor")!,
         });
 
-        simulator.setOutputCallback((text) => {
-            outputEl.textContent += text;
-        });
+        simulator.setOutputCallback((text) => appendOutput(text, "normal"));
 
         const loaded = await simulator.load("/mipster/mipster.wasm");
-
         if (loaded) {
-            loadingOverlay.style.display = "none";
-            updateRegisters();
+            wasmReady = true;
+            runBtn.disabled = false;
+            setStatus("ready", "Ready");
+            updateRegisters(false);
         } else {
-            loadingText.textContent = "Failed to load WASM module";
-            setTimeout(() => {
-                loadingOverlay.style.display = "none";
-            }, 2000);
+            setStatus("error", "Wasm load failed");
+            appendOutput("failed to load /mipster/mipster.wasm\n", "err");
         }
 
-        document.getElementById("runBtn")?.addEventListener("click", runCode);
-        document.getElementById("clearBtn")?.addEventListener("click", () => {
+        exampleSelect.addEventListener("change", () => {
+            const chosen = byId.get(exampleSelect.value);
+            if (!chosen) return;
+            fileNameEl.textContent = chosen.label;
+            editorView.dispatch({
+                changes: { from: 0, to: editorView.state.doc.length, insert: chosen.code },
+            });
+            hideInputPrompt();
+            outputEl.textContent = "";
+            if (wasmReady) setStatus("ready", "Ready");
+        });
+
+        runBtn.addEventListener("click", runCode);
+        clearBtn.addEventListener("click", () => {
             outputEl.textContent = "";
         });
-        document
-            .getElementById("submitInput")
-            ?.addEventListener("click", submitInput);
-
-        inputField.addEventListener("keypress", (e) => {
-            if (e.key === "Enter" && inputField.value.trim() !== "") {
-                submitInput();
-            }
+        formatToggle.addEventListener("click", () => {
+            displayHex = !displayHex;
+            formatToggle.textContent = displayHex ? "hex" : "dec";
+            renderRegisters(false);
         });
+        inputPrompt.addEventListener("submit", submitInput);
 
         editorView.contentDOM.addEventListener("keydown", (e) => {
-            if (e.ctrlKey && e.key === "Enter") {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                 e.preventDefault();
                 runCode();
             }
@@ -261,400 +349,409 @@ const defaultCode = readFileSync(
 </script>
 
 <style>
-    * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-    }
-
-    :global(body) {
-        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-        background: #1a1a1a;
-        min-height: 100vh;
-        padding: 20px;
-        color: #e0e0e0;
-    }
-
-    .container {
-        max-width: 1400px;
-        margin: 0 auto;
-        background: #2d2d2d;
-        border-radius: 12px;
-        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-        overflow: hidden;
-    }
-
-    header {
-        background: #1e1e1e;
-        color: #e0e0e0;
-        padding: 30px;
-        text-align: center;
-        border-bottom: 2px solid #3a3a3a;
-    }
-
-    header h1 {
-        font-size: 2.5rem;
-        margin-bottom: 10px;
-        color: #00d9ff;
-    }
-
-    header p {
-        font-size: 1.1rem;
-        opacity: 0.8;
-        color: #b0b0b0;
-    }
-
-    .main-content {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 20px;
-        padding: 20px;
-        background: #2d2d2d;
-    }
-
-    .editor-section,
-    .output-section {
+    .app {
         display: flex;
         flex-direction: column;
-        height: 500px;
-        min-width: 0;
-        max-width: 100%;
+        height: 100dvh;
         width: 100%;
-        box-sizing: border-box;
-        overflow: hidden;
+        background: var(--bg);
     }
 
-    .section-header {
+    .topbar {
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        margin-bottom: 10px;
-        padding-bottom: 10px;
-        border-bottom: 2px solid #00d9ff;
+        justify-content: space-between;
+        gap: 12px;
+        height: 44px;
+        padding: 0 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
     }
 
-    .section-header h2 {
-        font-size: 1.3rem;
-        color: #00d9ff;
+    .topbar-left,
+    .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
     }
 
-    #codemirror-editor {
+    .brand {
+        font-family: var(--mono);
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        text-decoration: none;
+    }
+
+    .divider {
+        width: 1px;
+        height: 18px;
+        background: var(--border);
+    }
+
+    .select {
+        height: 28px;
+        padding: 0 8px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text-dim);
+        cursor: pointer;
+    }
+
+    .select:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+    }
+
+    .select:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: 0;
+    }
+
+    .btn-run {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        background: var(--accent);
+        color: #111113;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .btn-run:hover:not(:disabled) {
+        background: var(--accent-hover);
+    }
+
+    .btn-run:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .btn-run kbd {
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 500;
+        padding: 1px 4px;
+        border-radius: 2px;
+        background: rgba(17, 17, 19, 0.16);
+        color: #111113;
+    }
+
+    .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--text-muted);
+        white-space: nowrap;
+    }
+
+    .status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--text-muted);
+    }
+
+    .status[data-state="ready"] .status-dot {
+        background: var(--ok);
+    }
+
+    .status[data-state="waiting"] {
+        color: var(--accent);
+    }
+
+    .status[data-state="waiting"] .status-dot {
+        background: var(--accent);
+    }
+
+    .status[data-state="error"] {
+        color: var(--err);
+    }
+
+    .status[data-state="error"] .status-dot {
+        background: var(--err);
+    }
+
+    .repo-link {
+        font-size: 12px;
+        color: var(--text-dim);
+        text-decoration: none;
+        padding: 4px 6px;
+        border-radius: 4px;
+    }
+
+    .repo-link:hover {
+        color: var(--text);
+        background: var(--hover);
+    }
+
+    .workspace {
         flex: 1;
-        width: 100%;
-        border: 2px solid #3a3a3a;
-        border-radius: 8px;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr) 216px;
+    }
+
+    .pane {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        background: var(--bg);
+        border-right: 1px solid var(--border);
+    }
+
+    .pane:last-child {
+        border-right: none;
+    }
+
+    .pane-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 32px;
+        padding: 0 12px;
+        background: var(--panel-alt);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+    }
+
+    .pane-title {
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-dim);
+    }
+
+    .pane-meta {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--text-muted);
+    }
+
+    .btn-ghost {
+        height: 22px;
+        padding: 0 7px;
+        border: 1px solid transparent;
+        border-radius: 3px;
+        background: transparent;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--text-muted);
+        cursor: pointer;
+    }
+
+    .btn-ghost:hover {
+        color: var(--text);
+        background: var(--hover);
+    }
+
+    .editor-host {
+        flex: 1;
+        min-height: 0;
         overflow: hidden;
     }
 
-    /* CodeMirror specific styles */
     :global(.cm-editor) {
         height: 100%;
     }
 
-    :global(.cm-scroller) {
-        font-family: "Courier New", Courier, monospace !important;
-    }
-
-    .output-box {
+    .console-output {
         flex: 1;
-        padding: 15px;
-        border: 2px solid #3a3a3a;
-        border-radius: 8px;
-        background: #0a0a0a;
-        color: #00ff00;
-        font-family: "Courier New", Courier, monospace;
-        font-size: 14px;
-        line-height: 1.5;
-        overflow-y: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 12px;
+        overflow: auto;
+        font-family: var(--mono);
+        font-size: 13px;
+        line-height: 1.55;
+        color: var(--text);
         white-space: pre-wrap;
         word-break: break-word;
     }
 
-    .input-prompt {
-        margin-top: 10px;
+    :global(.out-echo) {
+        color: var(--accent);
+    }
+
+    :global(.out-err) {
+        color: var(--err);
+    }
+
+    .console-input {
         display: flex;
-        gap: 10px;
-    }
-
-    #inputField {
-        flex: 1;
-        padding: 10px;
-        border: 2px solid #00d9ff;
-        border-radius: 6px;
-        font-size: 14px;
-        font-family: "Courier New", Courier, monospace;
-        background: #1e1e1e;
-        color: #e0e0e0;
-    }
-
-    #inputField:focus {
-        outline: none;
-        border-color: #00ffff;
-        box-shadow: 0 0 10px rgba(0, 217, 255, 0.3);
-    }
-
-    .btn {
-        padding: 10px 20px;
-        border: none;
-        border-radius: 6px;
-        font-size: 14px;
-        font-weight: bold;
-        cursor: pointer;
-        transition: all 0.3s;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-    }
-
-    .btn-primary {
-        background: #00d9ff;
-        color: #1a1a1a;
-    }
-
-    .btn-primary:hover {
-        box-shadow: 0 5px 15px rgba(0, 217, 255, 0.4);
-        background: #00ffff;
-    }
-
-    .btn-primary:active {
-        transform: translateY(0);
-    }
-
-    .btn-secondary {
-        background: #3a3a3a;
-        color: #e0e0e0;
-    }
-
-    .btn-secondary:hover {
-        background: #4a4a4a;
-    }
-
-    .registers-section {
-        padding: 20px;
-        background: #252525;
-        border-top: 2px solid #3a3a3a;
-    }
-
-    .registers-section h2 {
-        font-size: 1.3rem;
-        color: #00d9ff;
-        margin-bottom: 15px;
-    }
-
-    .registers-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-        gap: 10px;
-    }
-
-    :global(.register) {
-        padding: 10px;
-        background: #1e1e1e;
-        border: 1px solid #3a3a3a;
-        border-radius: 6px;
-        font-family: "Courier New", Courier, monospace;
-        font-size: 13px;
-        transition: all 0.2s;
-    }
-
-    :global(.register:hover) {
-        border-color: #00d9ff;
-        box-shadow: 0 2px 8px rgba(0, 217, 255, 0.3);
-    }
-
-    :global(.register .name) {
-        font-weight: bold;
-        color: #00d9ff;
-        margin-bottom: 5px;
-    }
-
-    :global(.register .value) {
-        color: #b0b0b0;
-    }
-
-    footer {
-        background: #1a1a1a;
-        color: #b0b0b0;
-        text-align: center;
-        padding: 20px;
-        border-top: 2px solid #3a3a3a;
-    }
-
-    footer a {
-        color: #00d9ff;
-        text-decoration: none;
-    }
-
-    footer a:hover {
-        text-decoration: underline;
-        color: #00ffff;
-    }
-
-    .loading-overlay {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background: rgba(0, 0, 0, 0.95);
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
         align-items: center;
-        z-index: 1000;
-        color: #e0e0e0;
+        gap: 8px;
+        padding: 6px 10px;
+        border-top: 1px solid var(--border);
+        background: var(--panel-alt);
+        flex-shrink: 0;
     }
 
-    .loader {
-        border: 5px solid #3a3a3a;
-        border-top: 5px solid #00d9ff;
-        border-radius: 50%;
-        width: 50px;
-        height: 50px;
-        animation: spin 1s linear infinite;
-        margin-bottom: 20px;
+    .console-input[hidden] {
+        display: none;
     }
 
-    @keyframes spin {
-        0% {
-            transform: rotate(0deg);
+    .prompt-glyph {
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--accent);
+        user-select: none;
+    }
+
+    .console-input input {
+        flex: 1;
+        min-width: 0;
+        height: 26px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--text);
+    }
+
+    .console-input input:focus {
+        outline: none;
+    }
+
+    .console-input input::placeholder {
+        color: var(--text-muted);
+    }
+
+    .btn-submit {
+        border-color: var(--border);
+        color: var(--text-dim);
+    }
+
+    .pane-regs {
+        background: var(--panel-alt);
+    }
+
+    .pc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        font-family: var(--mono);
+        font-size: 12px;
+        flex-shrink: 0;
+    }
+
+    .regs-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px 0;
+    }
+
+    :global(.reg-row) {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 3px 12px;
+        font-family: var(--mono);
+        font-size: 12px;
+        line-height: 1.5;
+        font-variant-numeric: tabular-nums;
+    }
+
+    :global(.reg-row:hover) {
+        background: var(--hover);
+    }
+
+    :global(.reg-name) {
+        color: var(--text-dim);
+    }
+
+    :global(.reg-val) {
+        color: var(--text);
+    }
+
+    :global(.reg-row.is-zero .reg-name),
+    :global(.reg-row.is-zero .reg-val) {
+        color: #52525b;
+    }
+
+    :global(.reg-row.is-changed) {
+        background: rgba(245, 158, 11, 0.08);
+    }
+
+    :global(.reg-row.is-changed .reg-name) {
+        color: var(--accent);
+    }
+
+    :global(.reg-row.is-changed .reg-val) {
+        color: var(--text);
+    }
+
+    .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+    }
+
+    @media (max-width: 1024px) {
+        .app {
+            height: auto;
+            min-height: 100dvh;
         }
-        100% {
-            transform: rotate(360deg);
-        }
-    }
 
-    .loading-overlay p {
-        font-size: 1.2rem;
-    }
-
-    :global(.error) {
-        color: #ff6b6b;
-        background: #3a1e1e;
-        padding: 10px;
-        border-radius: 6px;
-        margin: 10px 0;
-        border-left: 4px solid #ff6b6b;
-    }
-
-    @media (max-width: 968px) {
-        .main-content {
+        .workspace {
             grid-template-columns: 1fr;
-            gap: 10px;
-            padding: 10px;
-            max-width: 100%;
         }
 
-        .editor-section,
-        .output-section {
-            height: 350px;
-            min-height: 300px;
-            max-width: 100%;
-            width: 100%;
+        .pane {
+            border-right: none;
+            border-bottom: 1px solid var(--border);
         }
 
-        .section-header {
-            flex-wrap: wrap;
-            gap: 8px;
-            max-width: 100%;
+        .pane-editor {
+            height: 46vh;
+            min-height: 280px;
         }
 
-        .section-header h2 {
-            font-size: 1.1rem;
+        .pane-console {
+            height: 30vh;
+            min-height: 200px;
         }
 
-        .btn {
-            padding: 8px 16px;
-            font-size: 12px;
-        }
-
-        #editor {
-            font-size: 12px;
-            padding: 10px;
-        }
-
-        .output-box {
-            font-size: 12px;
-            padding: 10px;
-        }
-
-        #inputField {
-            font-size: 12px;
-            padding: 8px;
-        }
-
-        .registers-section {
-            padding: 15px;
-        }
-
-        .registers-section h2 {
-            font-size: 1.1rem;
-        }
-
-        .registers-grid {
-            grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-            gap: 8px;
-        }
-
-        :global(.register) {
-            padding: 8px;
-            font-size: 11px;
-        }
-
-        footer {
-            padding: 15px;
-            font-size: 0.9rem;
+        .regs-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            overflow: visible;
         }
     }
 
-    @media (max-width: 480px) {
-        :global(html) {
-            overflow-x: hidden;
-            max-width: 100vw;
+    @media (max-width: 640px) {
+        .btn-run kbd,
+        .repo-link,
+        .divider {
+            display: none;
         }
 
-        :global(body) {
-            padding: 0;
-            overflow-x: hidden;
-            max-width: 100vw;
-            width: 100vw;
+        .select {
+            max-width: 130px;
         }
-
-        .container {
-            border-radius: 0;
-            max-width: 100vw;
-            width: 100vw;
-        }
-
-        header {
-            padding: 15px 8px;
-            max-width: 100%;
-        }
-
-        header h1 {
-            font-size: 2rem;
-        }
-
-        .registers-grid {
-            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-        }
-    }
-
-    /* Scrollbar styling for dark theme */
-    :global(::-webkit-scrollbar) {
-        width: 10px;
-        height: 10px;
-    }
-
-    :global(::-webkit-scrollbar-track) {
-        background: #1a1a1a;
-    }
-
-    :global(::-webkit-scrollbar-thumb) {
-        background: #3a3a3a;
-        border-radius: 5px;
-    }
-
-    :global(::-webkit-scrollbar-thumb:hover) {
-        background: #4a4a4a;
     }
 </style>

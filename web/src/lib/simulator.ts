@@ -45,9 +45,14 @@ export class MipsterSimulator {
         const exports = this.instance.exports as any;
         const registers: number[] = [];
         for (let i = 0; i < 32; i++) {
-            registers.push(exports.getRegister(i));
+            registers.push(exports.getRegister(i) >>> 0);
         }
         return registers;
+    }
+
+    getPC(): number {
+        if (!this.instance) return 0;
+        return (this.instance.exports as any).getPC() >>> 0;
     }
 
     isWaitingForInput(): boolean {
